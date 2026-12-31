@@ -1,18 +1,20 @@
-# Replication protocol
+# 研究方法与复现说明
 
-[Main results](README.md) · [File inventory](data/manifest.csv) · [Quality](data/quality.csv) · [Excluded intervals](data/gaps.csv)
+[中文报告](README.md) · [数据清单](data/manifest.csv) · [数据质量](data/quality.csv) · [剔除区间](data/gaps.csv) · [English](METHODS.en.md)
 
-## 1. Reproducibility levels
+## 1. 复现范围
 
-1. **Statistical replication** runs from this checkout. The report uses per-day sufficient statistics and simulated fills. The 40-condition sensitivity table uses monthly aggregates from the original grid.
-2. **Frozen-model replay** additionally requires the archived September inputs. The model files and calibration thresholds are in [models](models/). The replay generates the two principal feed scenarios at 100 ms order latency. It checks each date against the included derived data.
-3. **Refitting** requires separately prepared 2024 feature panels. The fitting procedure is included. The training panels and the provider-specific 2024 ingestion pipeline are outside this release.
+| 任务 | 输入与输出 |
+|---|---|
+| 重算报告 | 使用仓库内的逐日统计和模拟交易，按[首页命令](README.md)生成表格和图形。40 组延迟实验使用已保存的月度汇总。 |
+| 冻结模型回放 | 需另行获取 2025 年 9 月原始行情。[模型和阈值](models/)已提供。回放两种行情接收方式，下单延迟固定为 100 毫秒，并逐日核对参考结果。 |
+| 重新拟合 | 需自行准备 2024 年特征面板。仓库提供训练代码，未包含该年度原始数据接入程序及面板。 |
 
-### Replay one day
+### 单日行情回放
 
-Run commands from the repository root. Acquire the inputs under the providers' terms. Place files at the relative paths in [data/manifest.csv](data/manifest.csv), which gives original URLs, byte counts and SHA-256 hashes of the stored files. Availability and access requirements may change. The manifest includes both raw Parquet and compressed copies. The hashes refer to the exact stored representation.
+按数据提供方的条款获取文件，存放到[数据清单](data/manifest.csv)指定的相对路径。清单包含来源地址、字节数和 SHA-256 校验值。部分文件以压缩形式存放，校验时应使用清单对应的文件格式。
 
-For a given UTC day each market requires the previous hour of depth, all 24 hours of depth and trades, hour 00 of the next day for both streams, and the official daily BTCUSDT trades ZIP. Follow the manifest paths including pre/post files for boundary hours. For September 1 use August 31 hour 23 depth and September 2 hour 00 as boundaries.
+每个市场需要前一天最后一小时的深度数据、当日全部深度和成交数据、次日首小时的深度和成交数据，以及 Binance 当日官方逐笔成交 ZIP。以 9 月 1 日为例，边界文件分别来自 8 月 31 日 23 时和 9 月 2 日 00 时，均按 UTC 计时。
 
 ```bash
 python -m pip install -r requirements-replay.txt
@@ -21,40 +23,48 @@ python src/replay.py 2025-09-01
 python src/measure.py 2025-09-01
 ```
 
-All three commands accept multiple September dates. Intermediate tapes and day-level predictions go into `scratch/`. Use a fresh working directory when changing inputs or parameters because replay skips cached predictions. The shipped regression references assume unchanged parameters.
+三个脚本均可接收多个 9 月日期。中间行情和预测结果写入 `scratch/`。回放会跳过已缓存的预测，改动参数或输入后应使用新的工作目录。回归测试以原始参数为准。
 
-### Optional refit
+### 重新拟合模型
 
-`python src/train.py` reads `samples/train/YYYY-MM-01.npy` for each month of 2024. Each array is the valid 100 ms feature matrix, float32 with 83 columns in [features.py](src/features.py) order. For January–October supply matching `.npz` files with `r` (row indices sampled at most once per second) and `y` (targets aligned to those indices, first column in bp). Original sampling selected a random offset 0–9 per second with NumPy default_rng seeded by YYYYMMDD, then intersected with valid rows. Training used 836,670 rows, with zero weight on missing labels. The earlier spot feed used aggregated trades with simulated arrival. This input difference can shift the score distribution.
+`python src/train.py` 读取 2024 年每月首日的 `samples/train/YYYY-MM-01.npy`。每个数组存放有效的 100 毫秒特征矩阵，共 83 列，类型为 float32，列顺序见 [features.py](src/features.py)。
 
-Each fit uses 50 boosting rounds, 15 leaves, learning rate 0.08 and seed 42. November and December supply 1,673,381 calibration scores per model. The higher sample quantile at 0.9999 of the absolute score gives thresholds 0.50301415 and 0.7869118 bp. Refits are written separately to `scratch/refit/`.
+1 至 10 月另需对应的 `.npz` 文件。字段 `r` 是每秒至多抽取一次的行号，`y` 是对齐标签，首列单位为 bp。原始抽样用日期 YYYYMMDD 作为 NumPy default_rng 的种子，每秒随机选取 0 至 9 的偏移，再与有效行取交集。训练共用 836,670 行，缺失标签权重为零。早期现货数据使用聚合成交和模拟到达时间，可能影响预测值分布。
 
-## 2. Book and clocks
+每个模型训练 50 轮，叶节点数为 15，学习率 0.08，随机种子 42。11、12 月为每个模型提供 1,673,381 个校准分数。对预测绝对值取 0.9999 分位数，使用较高相邻值，M1、M2 的阈值分别为 0.50301415 和 0.7869118 bp。重新拟合的模型写入 `scratch/refit/`。
 
-`book.py` groups adjacent rows within each file by receipt time in microseconds and final update ID. A level update overwrites quantity, and zero deletes the level. Futures chain the predecessor ID to the prior final ID. The historical spot stream is screened for exact sequence adjacency. A discontinuity clears state. Depth accumulates from subsequent updates; the one-hour initial warm-up does not guarantee a complete far book.
+## 2. 重建订单簿与对齐时间
 
-The September archive produced 49,927,022 valid perpetual and 25,861,334 spot depth batches. The historical screen flagged 134 and 41 depth discontinuities respectively. Trade IDs, price, quantity, side and time are checked against Binance archives. Missing trades are not backfilled. Both markets enter the gap screen, including for M1. A post hoc mask excludes gaps and 30 minutes after each gap. This can preferentially exclude volatile markets.
+[book.py](src/book.py) 将同一文件内接收时间和末尾更新序号相同的连续记录合为一批。每档数量以最新值覆盖，数量为零时删除该档。永续合约检查前序编号是否等于上一批末尾编号，现货历史数据按序号严格相邻筛查。断档后清空订单簿，用后续更新逐步恢复。即使预热一小时，也不能保证远离买卖一档的盘口完整。
 
-At decision time t the model uses only messages with visibility time at or before t. For fixed delay d, visibility is event time plus d. For the recorded feed, take the cumulative maximum per stream of max(receipt time, event time + 10 ms). Feed code 0 denotes this recorded mode. Fill estimation instead uses exchange time. Millisecond times are converted to microseconds internally.
+9 月永续和现货分别得到 49,927,022 和 25,861,334 批有效深度更新，分别标记 134 和 41 处深度断档。成交编号、价格、数量、方向和时间与 Binance 官方档案核对，缺失成交不回填。两模型统一剔除任一市场的缺口及随后 30 分钟。这一步依赖事后信息，可能使高波动时段在样本中占比偏低。
 
-## 3. Forecasts and features
+决策时只使用已经可见的消息。固定延迟下，消息可见时间等于交易所事件时间加设定延迟。按记录回放时，先取接收时间与事件时间加 10 毫秒的较大值，再对每条数据流取累计最大值。因此 `feed=0` 表示按接收记录回放，并非零延迟。撮合使用交易所时间，程序内部时间单位为微秒。
 
-The target is 10,000 times the log ratio of the latest perpetual trade at t + 500 ms to the latest trade at t. Stale trade endpoints are excluded. Compute features every 100 ms. M1 and M2 share eligible timestamps within each clock scenario.
+## 3. 特征与预测指标
 
-| Columns | Contents |
+记 P(t) 为时刻 t 的永续合约最新成交价。标签为 10,000 × ln[P(t + 500 ms) / P(t)]，单位为 bp。剔除端点成交价过旧的样本。每 100 毫秒计算一次特征，同一接收条件下两个模型使用相同的有效时点。
+
+| 列号 | 内容 |
 |---|---|
-| 1–6 | Best-level imbalance, normalized depth imbalance, spread, trade–mid deviation, trade age and book age |
-| 7–26 | Trade and mid returns, order flow imbalance, signed volume fraction and volume over 0.1, 0.5, 1 and 5 seconds |
-| 27–33 | Order flow over 1, 10, 60 and 300 seconds and mean imbalance over the last three horizons |
-| 34–75 | Six windows from 10 to 1,800 seconds for return, trend efficiency, realized volatility, volatility ratio, normalized return, autocorrelation and trade imbalance |
-| 76–83 | Spot return, return differential, normalized basis, spot trade imbalance, imbalance differential, volume surprise, residual spot return and asymmetric lag correlation |
+| 1–6 | 一档失衡、标准化深度失衡、价差、成交价与中间价偏差、距上次成交和盘口更新的时间 |
+| 7–26 | 0.1、0.5、1、5 秒的成交价收益、中间价收益、订单流失衡、带方向成交量占比和成交量 |
+| 27–33 | 1、10、60、300 秒订单流及后三个窗口的平均失衡 |
+| 34–75 | 10 至 1,800 秒的六个窗口，分别计算收益、趋势效率、已实现波动率、波动率比值、标准化收益、自相关及成交失衡 |
+| 76–83 | 现货收益、两市收益差、标准化基差、现货成交失衡、两市成交失衡差、异常成交量、现货残差收益和非对称滞后相关性 |
 
-`data/daily_forecast.csv` stores per-day statistics. `top` is in percent. The top fractions select the same number of rows per model, possibly at different times. Ties use timestamp order. Signed return equals sign(score) times the observed target. Zero moves enter the mean but are excluded from directional accuracy. `dailyIC` weights daily Pearson correlations equally. `realized` weights signed returns by sample count. `early` and `late` split signed mid-price changes at 100 ms.
+[逐日预测统计](data/daily_forecast.csv)中的 `top` 以百分数表示。按日、按模型分别选取预测绝对值最大的等量样本，分数相同按时间顺序排列。沿预测方向的收益等于预测符号乘以实际标签。价格不变的样本计入均值，计算方向准确率时剔除。
 
-## 4. Execution and inference
+[预测汇总](results/forecast.csv)中，`dailyIC` 为各日 Pearson 相关系数的等权平均，`realized` 按样本量加权。以 100 毫秒为界，`early` 和 `late` 分别记录预测期前后两段沿预测方向的中间价变化。
 
-`data/trades.csv` contains simulated round trips. `i` and `j` denote entry and exit decision indices relative to 1,810 seconds after midnight. A directional threshold crossing opens a position. The first opposite score, signal interruption or end of the evaluation grid closes it. There is no overlap within a model. Size rounds down to 0.001 BTC. Both legs sweep up to 150 levels at the latest published book before or at arrival. Reject insufficient depth and quotes aged 250 ms or more.
+## 4. 交易执行与统计推断
 
-For side s (+1 long, −1 short), entry VWAP p and future mid m, markout is 10,000 × s × (m − p) / p, even if the strategy exited earlier. Net USDT equals s × (exit value − entry value) less the fee on both legs. Spread and sweep costs are embedded in VWAP. Break-even fee is 10,000 × total gross P&L / total two-sided turnover. Main tables average per-trade bp. The grid's bp columns use aggregate entry notional.
+[模拟交易](data/trades.csv)中的 `i` 和 `j` 是相对当日零点后 1,810 秒的开平仓决策索引。信号越过对应方向的阈值时开仓，首次反向、信号中断或到达评估末尾时平仓。同一模型持仓不重叠。下单量向下取整至 0.001 BTC。开平仓均使用订单到达时已发布的最新盘口，最多逐档撮合 150 档。深度不足或报价已过 250 毫秒时拒绝成交。
 
-`src/report.py` computes M2 minus M1 within each UTC date, including zero-trade dates, then resamples ten circular blocks of three days 10,000 times with seed 202509. Percentile intervals describe a single month. They do not adjust for model searches. `results/paired.csv` uses top=0 for daily P&L, outside the forecast ranking scheme.
+设持仓方向 s 做多为 +1、做空为 −1，开仓成交均价为 p，成交 500 毫秒后的中间价为 m。
+
+- **Markout（bp）** = 10,000 × s × (m − p) / p。即使策略提前平仓，仍在该固定时点评估。
+- **净收益（USDT）** = s ×（平仓金额 − 开仓金额）− 双边手续费。成交均价已包含价差和逐档滑点。
+- **单边盈亏平衡费率（bp）** = 10,000 × 总毛收益 / 开平仓成交金额之和。主表的每笔收益取算术平均，延迟实验汇总按总开仓金额计算。
+
+[report.py](src/report.py) 逐日计算 M2 减 M1 的差额，保留无成交日。每次抽取 10 个长度为 3 天的循环区块，重复 10,000 次，随机种子为 202509。百分位区间只描述该月的抽样波动，未校正模型筛选偏差。[配对结果](results/paired.csv)中 `top=0` 表示日净收益，与预测分层无关。

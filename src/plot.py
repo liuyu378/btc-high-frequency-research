@@ -7,9 +7,20 @@ mpl.use("Agg")
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.font_manager import get_font_names
+
+fonts = get_font_names()
+for family in ("Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "SimHei", "WenQuanYi Zen Hei"):
+    if family in fonts:
+        mpl.rcParams["font.family"] = [family, "DejaVu Sans"]
+        break
+else:
+    # Keep text selectable so the viewer can supply a Chinese font.
+    mpl.rcParams["font.sans-serif"] = ["DejaVu Sans", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC"]
+
 
 mpl.rcParams.update(
-    {"font.size": 10, "svg.hashsalt": "btc-202509", "svg.fonttype": "path"}
+    {"font.size": 10, "svg.hashsalt": "btc-202509", "svg.fonttype": "path" if mpl.rcParams["font.family"][0] in fonts else "none"}
 )
 f = pd.read_csv("results/forecast.csv")
 r = pd.read_csv("results/execution.csv")
@@ -29,7 +40,7 @@ for m, color in [(1, "#365781"), (2, "#008677")]:
         "o-",
         lw=2.5,
         color=color,
-        label=["Perpetual", "Perpetual + spot"][m - 1],
+        label=["M1  仅永续", "M2  永续与现货"][m - 1],
     )
     for ax, col in zip(axes[1:], ["mark500", "net_bp"]):
         z = r[r.model == m].sort_values("feed", ascending=False)[col]
@@ -37,17 +48,17 @@ for m, color in [(1, "#365781"), (2, "#008677")]:
             [j + (m - 1.5) * 0.36 for j in range(2)], z, width=0.33, color=color
         )
         ax.bar_label(bars, fmt="%.3f", padding=4, fontsize=9)
-        ax.set_xticks([0, 1], ["10 ms", "Recorded"])
+        ax.set_xticks([0, 1], ["10 ms", "接收记录"])
         ax.margins(y=0.25)
-axes[0].set_xticks(range(4), ["All", "1%", "0.1%", "0.01%"])
+axes[0].set_xticks(range(4), ["全部", "1%", "0.1%", "0.01%"])
 axes[0].legend(frameon=False, fontsize=9, loc="upper left")
 for ax, title, sub in zip(
     axes,
-    ["A    Signed return", "B    Entry markout", "C    Net round trip"],
+    ["A    沿预测方向的平均收益", "B    开仓后 500 毫秒 Markout", "C    每笔往返净收益"],
     [
-        "Daily top fraction · 10 ms feed",
-        "Feed latency · 500 ms after fill",
-        "Feed latency · 0.5 bp per side",
+        "每日入选比例 · 行情延迟 10 毫秒",
+        "行情接收方式",
+        "行情接收方式 · 单边费率 0.5 bp",
     ],
 ):
     ax.set_title(title + "  (bp)", loc="left", weight="bold", fontsize=12, pad=14)

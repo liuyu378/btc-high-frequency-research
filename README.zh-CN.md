@@ -1,6 +1,6 @@
 # BTCUSDT 现货信息对永续合约收益预测与交易执行的影响
 
-[English](README.md) · [方法与字段](METHODS.md) · [逐日预测统计](data/daily_forecast.csv) · [模拟成交](data/trades.csv) · [延迟与费率实验](data/grid.csv)
+[中文完整报告](README.md) · [English](README.en.md) · [方法与字段](METHODS.md) · [逐日预测统计](data/daily_forecast.csv) · [模拟成交](data/trades.csv) · [延迟与费率实验](data/grid.csv)
 
 ## 研究设计
 

@@ -1,37 +1,82 @@
-# BTCUSDT · From spot signals to perpetual execution
+# 现货信息能否改善 BTCUSDT 永续合约的高频交易收益？
 
-[中文摘要](README.zh-CN.md) · [Methods and data dictionary](METHODS.md) · [Forecast table](results/forecast.csv) · [Execution table](results/execution.csv) · [Paired intervals](results/paired.csv)
+[中文摘要](README.zh-CN.md) · [研究方法与复现说明](METHODS.md) · [预测结果](results/forecast.csv) · [交易结果](results/execution.csv) · [English](README.en.md)
 
-**Does Binance spot order flow improve 500 ms BTCUSDT perpetual forecasts after accounting for information arrival and execution costs?**
+## 摘要
 
-Two frozen LightGBM regressors share 75 perpetual predictors. M2 adds eight spot and cross-market predictors. Only the perpetual is traded. The evaluation covers **1–30 September 2025 UTC**.
+本文利用 Binance 现货与永续合约的订单簿和逐笔成交数据，检验现货信息能否提高永续合约未来 500 毫秒的收益预测精度，以及这部分改善在成交后还能保留多少。
 
-![Forecast tails, post-fill price movement and net round trips](figures/forecast-to-execution.svg)
+2025 年 9 月的回放结果显示，**现货信息对最强信号的帮助最大，但交易能否盈利高度依赖行情到达时间。** 在固定 10 毫秒行情延迟下，加入现货信息后，每日最强 0.01% 信号沿预测方向的平均收益从 0.491 升至 1.089 bp。按单边 0.5 bp 扣费，跨市场模型每笔往返平均赚取 0.554 bp。改用数据源记录的接收时间后，强信号仍优于基线，但每笔往返平均亏损 0.169 bp。
 
-*Figure 1.* Panel A ranks forecasts by absolute score within each day. Panels B and C use historical entry thresholds, independent positions and simulated book sweeps. Recorded arrival uses the archive clock with a 10 ms floor.
+![图一：不同信号强度下的预测表现、开仓后价格变化和往返净收益](figures/forecast-to-execution.svg)
 
-## Main results
+*图 1　从预测到成交。* A 图按日对预测值的绝对值排序，比较两个模型各自选出的等量信号。B、C 图使用事先校准的交易阈值，分别观察开仓后 500 毫秒的价格变化和完整交易的净收益。1 bp 等于 0.01%。
 
-Both order legs have 100 ms latency. Orders target 10,000 USDT per entry. The assumed fee is **0.5 bp per side** for sensitivity analysis. Returns are in basis points unless indicated.
+## 一、研究设计
 
-| Metric | 10 ms · M1 | 10 ms · M2 | Recorded · M1 | Recorded · M2 |
-|:--|--:|--:|--:|--:|
-| Mean daily Pearson IC | 0.28773 | 0.29223 | 0.23560 | 0.23616 |
-| Top 0.01% signed return | 0.491 | 1.089 | 0.259 | 0.504 |
-| Round trips | 181 | 537 | 139 | 454 |
-| 500 ms post-fill markout | −0.011 | 0.991 | 0.205 | 0.490 |
-| Mean gross round trip | 0.093 | 1.554 | −0.075 | 0.831 |
-| Mean net round trip | −0.907 | 0.554 | −1.075 | −0.169 |
-| Break-even fee per side | 0.046 | 0.777 | −0.038 | 0.416 |
-| Monthly net P&L (USDT) | −163.30 | **295.52** | −148.67 | **−76.29** |
+两组 LightGBM 模型每 100 毫秒预测一次永续合约最新成交价在未来 500 毫秒内的对数收益率。**M1** 仅使用盘口失衡、订单流失衡等 75 个永续市场特征。**M2** 在此基础上加入现货收益、基差、主动成交失衡等 8 个特征。两组均只交易永续合约。
 
-- **Signal selection.** With a fixed 10 ms feed, M2 improved the daily top 0.01% signed return on 30 of 30 days. With recorded arrivals it improved on 25 days. The daily rankings are retrospective diagnostics.
-- **Execution.** M2 beat M1 in daily net P&L on 24 days with a 10 ms feed and 13 days with recorded arrivals. A paired three-day block bootstrap gives 95% intervals of [6.38, 25.64] and [−2.25, 8.35] USDT for the respective mean daily differences.
-- **Fees.** Across [40 latency settings](results/sensitivity.csv), M2 produced positive monthly P&L in 26 settings at 0.5 bp per side, two at 1 bp and zero at 2 bp. The settings share one market history.
+| 阶段 | 样本与设置 |
+|---|---|
+| 模型训练 | 2024 年 1 至 10 月各月首日 |
+| 阈值校准 | 2024 年 11、12 月首日，分别取两模型预测绝对值的 99.99% 分位数 |
+| 历史回放 | 2025 年 9 月 1 至 30 日（UTC），固定模型与交易阈值 |
+| 行情接收 | 分别模拟固定 10 毫秒延迟、按逐条接收记录回放（延迟下限 10 毫秒） |
+| 交易执行 | 每次目标开仓金额 10,000 USDT，开平仓各延迟 100 毫秒，按到达时的盘口逐档成交 |
 
-## Reproduce the tables and figure
+## 二、现货信息改善了哪些预测？
 
-Use Python 3.13 in a clean environment. Run from the repository root. This path uses the included derived observations and needs no exchange credentials or market downloads.
+固定 10 毫秒行情延迟时，全样本日均 IC 从 0.28773 升至 0.29223。将预测按强度分组后，可以看到整体相关系数掩盖了不同信号之间的差异。
+
+| 每日选取范围 | 固定延迟 M1 | 固定延迟 M2 | 记录接收时间 M1 | 记录接收时间 M2 |
+|:---|---:|---:|---:|---:|
+| 全部 | 0.042 | 0.042 | 0.039 | 0.039 |
+| 最强 1% | 0.327 | 0.358 | 0.213 | 0.224 |
+| 最强 0.1% | 0.410 | 0.639 | 0.243 | 0.324 |
+| 最强 0.01% | 0.491 | **1.089** | 0.259 | **0.504** |
+
+表中数值为沿预测方向的平均收益（bp）。预测上涨时取实际收益，预测下跌时取实际收益的相反数。按记录接收时间回放时，日均 IC 从 0.23560 升至 0.23616，最强 0.01% 信号的收益在 30 天中有 25 天优于基线，固定延迟下为 30 天。
+
+**日内排名只能事后统计。** 以固定延迟为例，两组模型各选出 2,314 个强信号，时点可以不同。交易回放只使用历史阈值，持仓期间不重复开仓，因此信号数量与成交笔数不同。
+
+## 三、成交后还剩多少收益？
+
+开仓成交后 500 毫秒的 Markout 衡量中间价相对开仓成交均价沿持仓方向变化了多少。策略在信号失效或反向时平仓，实际持仓时间可长可短，因此 Markout 与往返收益分别统计。
+
+| 指标 | 固定延迟 M1 | 固定延迟 M2 | 记录接收时间 M1 | 记录接收时间 M2 |
+|:---|---:|---:|---:|---:|
+| 往返交易笔数 | 181 | 537 | 139 | 454 |
+| 持仓时间中位数（毫秒） | 300 | 700 | 400 | 600 |
+| 成交后 500 毫秒 Markout（bp） | −0.011 | 0.991 | 0.205 | 0.490 |
+| 每笔往返毛收益（bp） | 0.093 | 1.554 | −0.075 | 0.831 |
+| 每笔往返净收益（bp） | −0.907 | **0.554** | −1.075 | **−0.169** |
+| 单边盈亏平衡费率（bp） | 0.046 | 0.777 | −0.038 | 0.416 |
+| 全月模拟净收益（USDT） | −163.30 | **295.52** | −148.67 | **−76.29** |
+
+毛收益已计入买卖价差和逐档吃单滑点。单边 0.5 bp 是检验成本敏感性的假设费率，开平仓合计约 1 bp。按记录接收时间回放时，M2 的毛收益仅有 0.831 bp，无法覆盖这项成本。M1 的盈亏平衡费率为负，表示即使免手续费也会亏损。
+
+## 四、结果是否稳定？
+
+按 UTC 日期配对，计算 M2 与 M1 的日净收益之差，再以连续 3 天为一块进行 10,000 次循环分块重抽样。
+
+| 行情接收方式 | M2 日净收益高于 M1 的天数 | 日均差额（USDT） | 95% 区间（USDT） |
+|:---|---:|---:|---:|
+| 固定 10 毫秒 | 24 / 30 | +15.29 | [6.38, 25.64] |
+| 按接收记录回放 | 13 / 30 | +2.41 | [−2.25, 8.35] |
+
+按接收记录回放时，M2 全月亏损较少，但日均差额的区间包含零。仅凭这一个月的数据，无法确认其收益优势稳定存在。[逐日配对结果](results/paired.csv)
+
+在 [40 组延迟组合](results/sensitivity.csv)中，单边费率为 0.5、1 和 2 bp 时，M2 全月净收益为正的组合数依次为 **26、2 和 0**。所有组合共用同一段市场行情，不能将这些比例解释为未来盈利概率。
+
+## 五、研究局限
+
+- 9 月 1 日和 15 日此前用于数据核验。历史模型筛选的影响未纳入统计区间。
+- 两个市场的采集时差可能影响观测到的领先关系。事后剔除行情缺口及后续时段也可能低估剧烈波动时的风险。
+- 回放没有模拟自身订单对后续盘口的影响、资金费和实盘订单回报。结果仅适用于文中设定。
+
+## 六、复现结果
+
+在仓库根目录使用 Python 3.13 运行以下命令。仓库包含 480 条逐日预测汇总、1,311 笔模拟往返交易和延迟实验汇总，无需交易所账户或原始行情即可重算统计表和图 1。
 
 ```bash
 python -m pip install -r requirements.txt
@@ -40,10 +85,4 @@ python src/plot.py
 python -m unittest discover -s tests -v
 ```
 
-The report recomputes 30 daily pairs from 480 forecast summaries, reconciles costs on 1,311 simulated round trips and summarizes the archived fee grid. [Raw replay and model fitting instructions](METHODS.md) describe the additional inputs required for each stage.
-
-## Scope
-
-This is a retrospective, single-month study. The fixed 10 ms scenario is faster than recorded delivery. September 1 and 15 were examined during data validation. Clock differences, sampling and past model selection limit causal interpretation. The recorded-clock results provide insufficient evidence of persistent net profitability. The execution model omits own impact, funding and live order acknowledgements.
-
-Data sources: [CryptoHFTData](https://www.cryptohftdata.com/exchanges/binance) and [Binance public trades](https://data.binance.vision/). The repository distributes derived research outputs and frozen estimators. Source market archives remain with their providers.
+[复现说明](METHODS.md)列出了原始行情回放和重新训练所需的额外输入。行情来自 [CryptoHFTData](https://www.cryptohftdata.com/exchanges/binance) 和 [Binance 公开成交档案](https://data.binance.vision/)。仓库提供衍生统计、模拟成交和冻结模型，原始行情与训练面板需另行准备。
