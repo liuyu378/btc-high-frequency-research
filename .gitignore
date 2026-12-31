@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.nb[ci]
+.venv/
+.env*
+.ruff_cache/
+scratch/
+samples/
+*.parquet
+*.zip
+*.npy
+*.npz
